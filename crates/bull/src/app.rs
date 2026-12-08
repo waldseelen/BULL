@@ -172,8 +172,6 @@ impl BullApp {
         let raw = bull_win::foreground::find_current_thread_hwnd();
         if raw != 0 {
             app.hwnd.store(raw, Ordering::Relaxed);
-            bull_win::foreground::apply_tool_window_style(raw);
-            app.tool_style_applied = true;
         }
         if start_hidden {
             app.park_offscreen(&cc.egui_ctx);

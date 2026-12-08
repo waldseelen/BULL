@@ -4,8 +4,10 @@ use windows::Win32::Foundation::{BOOL, HWND, LPARAM};
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, BringWindowToTop, EnumThreadWindows, GWL_EXSTYLE,
-    GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId, SW_HIDE, SW_SHOW,
-    SetForegroundWindow, SetWindowLongPtrW, ShowWindow, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    GetForegroundWindow, GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId, SW_HIDE,
+    SW_SHOW, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
 };
 
 use crate::error::WinError;
@@ -27,7 +29,13 @@ pub fn find_current_thread_hwnd() -> isize {
 unsafe extern "system" fn enum_thread_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
     // SAFETY: `lparam` points to `found: isize` in `find_current_thread_hwnd`.
     let out = unsafe { &mut *(lparam.0 as *mut isize) };
-    if !hwnd.0.is_null() {
+    if hwnd.0.is_null() {
+        return BOOL(1);
+    }
+    let mut buf = [0_u16; 16];
+    // SAFETY: `buf` is a valid writable UTF-16 buffer for `GetWindowTextW`.
+    let len = unsafe { GetWindowTextW(hwnd, &mut buf) };
+    if len == 4 && String::from_utf16_lossy(&buf[..4]) == "BULL" {
         *out = hwnd.0 as isize;
         return BOOL(0);
     }
@@ -96,12 +104,24 @@ pub fn apply_tool_window_style(hwnd_raw: isize) {
         return;
     }
     let hwnd = HWND(hwnd_raw as *mut c_void);
-    // SAFETY: `GetWindowLongPtrW` / `SetWindowLongPtrW` on a valid top-level `hwnd`.
+    // SAFETY: `ShowWindow` + `SetWindowLongPtrW` + `SetWindowPos` on a valid top-level `hwnd`.
+    // Windows Shell only re-evaluates `WS_EX_TOOLWINDOW` for Alt+Tab on a hide -> show transition.
     unsafe {
         let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         let tool = isize::try_from(WS_EX_TOOLWINDOW.0).unwrap_or(0);
         let app = isize::try_from(WS_EX_APPWINDOW.0).unwrap_or(0);
         let next = (ex_style | tool) & !app;
+        let _ = ShowWindow(hwnd, SW_HIDE);
         let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     }
 }
