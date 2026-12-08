@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>BULL Logo</title>
+  <!-- Left Horn -->
+  <path fill="#FFFFFF" d="M 77 51 L 51 77 L 51 107 L 76 128 L 91 102 L 68 86 L 77 67 Z"/>
+  <!-- Right Horn -->
+  <path fill="#FFFFFF" d="M 179 51 L 205 77 L 205 107 L 180 128 L 165 102 L 188 86 L 179 67 Z"/>
+  <!-- Bull Head Shield with True Transparent Negative-Space Vertical Magnifier -->
+  <path fill="#FFFFFF" fill-rule="evenodd" d="
+    M 105 102 L 151 102 L 171 136 L 158 149 L 141 205 L 115 205 L 98 149 L 85 136 Z
+    M 131.5 142.61 A 16 16 0 1 0 124.5 142.61 L 124.5 184 L 131.5 184 Z
+    M 128 118 A 9 9 0 1 1 128 136 A 9 9 0 1 1 128 118 Z
+  "/>
+</svg>
