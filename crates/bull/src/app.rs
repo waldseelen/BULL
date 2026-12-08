@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::mpsc::Receiver;
 use std::time::Instant;
 
@@ -62,6 +62,7 @@ pub struct BullApp {
     pub(crate) tray: TrayController,
     pub(crate) wake_rx: Receiver<WakeSignal>,
     pub(crate) hwnd: Arc<AtomicIsize>,
+    pub(crate) visible_shared: Arc<AtomicBool>,
     _instance: SingleInstance,
     last_hidden_at: Option<Instant>,
     last_shown_at: Option<Instant>,
@@ -81,14 +82,18 @@ impl BullApp {
         instance: SingleInstance,
         wake_rx: Receiver<WakeSignal>,
         hwnd_shared: Arc<AtomicIsize>,
+        visible_shared: Arc<AtomicBool>,
         start_hidden: bool,
     ) -> Self {
         egui_extras::install_image_loaders(&cc.egui_ctx);
         install_fonts(&cc.egui_ctx);
 
         let ctx_repaint = cc.egui_ctx.clone();
+        let vis_repaint = Arc::clone(&visible_shared);
         let repaint_cb: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
-            ctx_repaint.request_repaint();
+            if vis_repaint.load(Ordering::Relaxed) {
+                ctx_repaint.request_repaint();
+            }
         });
 
         let (config, config_error, config_handle) = load_and_watch(default_config_path(), {
@@ -152,6 +157,7 @@ impl BullApp {
             tray,
             wake_rx,
             hwnd: hwnd_shared,
+            visible_shared,
             _instance: instance,
             last_hidden_at: None,
             last_shown_at: (!start_hidden).then(Instant::now),
@@ -170,11 +176,7 @@ impl BullApp {
             app.tool_style_applied = true;
         }
         if start_hidden {
-            if raw != 0 {
-                bull_win::foreground::hide_window(raw);
-            }
-            cc.egui_ctx
-                .send_viewport_cmd(ViewportCommand::Visible(false));
+            app.park_offscreen(&cc.egui_ctx);
         } else {
             app.position_on_active_monitor(&cc.egui_ctx);
             app.rebuild_rows();
@@ -211,13 +213,16 @@ impl BullApp {
     pub(crate) fn hide_now(&mut self, ctx: &egui::Context, now_secs: f64) {
         if self.visibility.is_visible() {
             self.visibility.hide(now_secs, self.theme.duration_fast_ms);
-            if !self.visibility.is_visible() {
+            if self.visibility.is_visible() {
+                ctx.request_repaint();
+            } else {
                 self.finish_hiding(ctx);
             }
         }
     }
 
     fn on_start_showing(&mut self, ctx: &egui::Context) {
+        self.visible_shared.store(true, Ordering::Relaxed);
         let now = Instant::now();
         self.last_show_trigger = Some(now);
         self.last_shown_at = Some(now);
@@ -236,7 +241,7 @@ impl BullApp {
         self.action_error = None;
         self.rebuild_rows();
         self.position_on_active_monitor(ctx);
-        ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(ViewportCommand::MousePassthrough(false));
         let raw = self.hwnd.load(Ordering::Relaxed);
         if raw != 0 {
             let _ = bull_win::foreground::force_foreground(raw);
@@ -247,12 +252,26 @@ impl BullApp {
     }
 
     fn finish_hiding(&mut self, ctx: &egui::Context) {
+        self.visible_shared.store(false, Ordering::Relaxed);
         self.last_hidden_at = Some(Instant::now());
-        let raw = self.hwnd.load(Ordering::Relaxed);
-        if raw != 0 {
-            bull_win::foreground::hide_window(raw);
-        }
-        ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+        ctx.memory_mut(|m| {
+            if let Some(id) = m.focused() {
+                m.surrender_focus(id);
+            }
+        });
+        self.park_offscreen(ctx);
+    }
+
+    fn park_offscreen(&mut self, ctx: &egui::Context) {
+        // Park as a 1x1 click-through off-screen tool window instead of SW_HIDE:
+        // Windows drops WM_PAINT on SW_HIDE after WM_ACTIVATE(WA_INACTIVE), causing
+        // eframe/winit 0.30 to spin 100% of one core waiting for a redraw that never fires.
+        self.last_window_height = 1.0;
+        ctx.send_viewport_cmd(ViewportCommand::MousePassthrough(true));
+        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(egui::pos2(
+            -32000.0, -32000.0,
+        )));
+        ctx.send_viewport_cmd(ViewportCommand::InnerSize(egui::vec2(1.0, 1.0)));
     }
 
     fn render_panel(&mut self, ctx: &egui::Context, vis_frame: VisibilityFrame, now_secs: f64) {

@@ -20,7 +20,7 @@ mod visibility;
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::mpsc;
 use std::thread;
 
@@ -62,7 +62,9 @@ fn main() -> anyhow::Result<()> {
         native_options,
         Box::new(move |cc| {
             let hwnd_shared = Arc::new(AtomicIsize::new(0));
-            let wake_window = |h: &Arc<AtomicIsize>, ctx: &egui::Context| {
+            let visible_shared = Arc::new(AtomicBool::new(!start_hidden));
+            let wake_window = |h: &Arc<AtomicIsize>, v: &Arc<AtomicBool>, ctx: &egui::Context| {
+                v.store(true, Ordering::Relaxed);
                 let raw = h.load(Ordering::Relaxed);
                 if raw != 0 {
                     // Unhide at Win32 level so WM_PAINT is delivered even if SW_HIDE was active.
@@ -74,15 +76,17 @@ fn main() -> anyhow::Result<()> {
             let ctx_inst = cc.egui_ctx.clone();
             let tx_inst = wake_tx.clone();
             let h_inst = Arc::clone(&hwnd_shared);
+            let v_inst = Arc::clone(&visible_shared);
             instance.spawn_show_listener(move || {
                 let _ = tx_inst.send(WakeSignal::ShowFromSecondInstance);
-                wake_window(&h_inst, &ctx_inst);
+                wake_window(&h_inst, &v_inst, &ctx_inst);
             });
 
             // Zero-CPU blocking wake listeners for global hotkey & tray events.
             let ctx_hk = cc.egui_ctx.clone();
             let tx_hk = wake_tx.clone();
             let h_hk = Arc::clone(&hwnd_shared);
+            let v_hk = Arc::clone(&visible_shared);
             let _ = thread::Builder::new()
                 .name("bull-hotkey-wake".to_owned())
                 .spawn(move || {
@@ -90,7 +94,7 @@ fn main() -> anyhow::Result<()> {
                     while let Ok(ev) = rx.recv() {
                         if ev.state == global_hotkey::HotKeyState::Pressed {
                             let _ = tx_hk.send(WakeSignal::Hotkey(ev));
-                            wake_window(&h_hk, &ctx_hk);
+                            wake_window(&h_hk, &v_hk, &ctx_hk);
                         }
                     }
                 });
@@ -98,18 +102,20 @@ fn main() -> anyhow::Result<()> {
             let ctx_tray = cc.egui_ctx.clone();
             let tx_tray = wake_tx.clone();
             let h_tray = Arc::clone(&hwnd_shared);
+            let v_tray = Arc::clone(&visible_shared);
             let _ = thread::Builder::new()
                 .name("bull-tray-menu-wake".to_owned())
                 .spawn(move || {
                     let rx = MenuEvent::receiver();
                     while let Ok(ev) = rx.recv() {
                         let _ = tx_tray.send(WakeSignal::TrayMenu(ev));
-                        wake_window(&h_tray, &ctx_tray);
+                        wake_window(&h_tray, &v_tray, &ctx_tray);
                     }
                 });
 
             let ctx_icon = cc.egui_ctx.clone();
             let h_icon = Arc::clone(&hwnd_shared);
+            let v_icon = Arc::clone(&visible_shared);
             let _ = thread::Builder::new()
                 .name("bull-tray-icon-wake".to_owned())
                 .spawn(move || {
@@ -117,7 +123,7 @@ fn main() -> anyhow::Result<()> {
                     while let Ok(ev) = rx.recv() {
                         if matches!(ev, TrayIconEvent::Click { .. }) {
                             let _ = wake_tx.send(WakeSignal::TrayIcon(ev));
-                            wake_window(&h_icon, &ctx_icon);
+                            wake_window(&h_icon, &v_icon, &ctx_icon);
                         }
                     }
                 });
@@ -127,6 +133,7 @@ fn main() -> anyhow::Result<()> {
                 instance,
                 wake_rx,
                 hwnd_shared,
+                visible_shared,
                 start_hidden,
             )))
         }),

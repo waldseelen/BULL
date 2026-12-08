@@ -291,7 +291,12 @@ impl BullApp {
     pub(crate) fn trigger_reindex(&mut self, ctx: &egui::Context) {
         self.catalog.clear();
         let ctx_c = ctx.clone();
-        let repaint: Arc<dyn Fn() + Send + Sync> = Arc::new(move || ctx_c.request_repaint());
+        let vis = Arc::clone(&self.visible_shared);
+        let repaint: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            if vis.load(std::sync::atomic::Ordering::Relaxed) {
+                ctx_c.request_repaint();
+            }
+        });
         self.indexer = IndexManager::start(&self.config, self.catalog.injector(), &repaint);
     }
 
