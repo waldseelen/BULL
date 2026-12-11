@@ -14,7 +14,7 @@ use global_hotkey::GlobalHotKeyEvent;
 use tray_icon::TrayIconEvent;
 use tray_icon::menu::MenuEvent;
 
-use crate::actions::{ActionChord, resolve_action};
+use crate::actions::resolve_action;
 use crate::app_ops::resolve_reduced_motion;
 use crate::config_watch::{ConfigHandle, default_config_path, load_and_watch};
 use crate::focus::FocusZone;
@@ -327,14 +327,15 @@ impl BullApp {
                         ui,
                         &self.rows,
                         selected,
+                        self.focus.row_action(),
                         is_recent,
                         &mut self.icons,
                         &self.theme,
                     );
-                    if let Some(idx) = list_out.clicked_row
+                    if let Some((idx, chord)) = list_out.clicked
                         && let Some(row) = self.rows.get(idx).cloned()
                     {
-                        let resolved = resolve_action(&row, ActionChord::Primary);
+                        let resolved = resolve_action(&row, chord);
                         self.execute_resolved(resolved, ctx, now_secs);
                     }
 

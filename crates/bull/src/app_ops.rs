@@ -8,15 +8,17 @@ use bull_core::query::classify;
 use bull_core::rank::{SourceWeights, rank};
 use egui::{Vec2, ViewportCommand};
 
-use crate::actions::{ResolvedAction, resolve_action};
+use crate::actions::{ActionChord, ResolvedAction, resolve_action};
 use crate::app::{BullApp, WakeSignal};
 use crate::config_watch::ConfigReloadEvent;
+use crate::focus::RowFocusAction;
 use crate::history::save_history_atomic;
 use crate::index::{IndexEvent, IndexManager};
-use crate::input::{KeyCommand, handle_keys};
+use crate::input::{InputCursor, KeyCommand, KeyNavState, handle_keys};
 use crate::results::{ResultRow, RowKind, SearchStatus, merge_results};
 use crate::theme::Theme;
 use crate::tray::{TrayAction, TrayController};
+use crate::ui::list::is_text_file_row;
 
 impl BullApp {
     pub(crate) fn compute_window_height(&self) -> f32 {
@@ -65,13 +67,34 @@ impl BullApp {
     }
 
     pub(crate) fn handle_keyboard(&mut self, ctx: &egui::Context, now_secs: f64) {
+        let selected_has_text_actions = self
+            .focus
+            .active_row(self.config.auto_select_first)
+            .and_then(|idx| self.rows.get(idx))
+            .is_some_and(is_text_file_row);
+        let query_len = self.query.chars().count();
+        let cursor = if query_len == 0 {
+            InputCursor::Empty
+        } else {
+            let at_end = egui::TextEdit::load_state(ctx, egui::Id::new("bull_search_input"))
+                .and_then(|s| s.cursor.char_range())
+                .is_none_or(|r| r.primary.index >= query_len && r.secondary.index >= query_len);
+            if at_end {
+                InputCursor::AtEnd
+            } else {
+                InputCursor::Middle
+            }
+        };
         let cmd = handle_keys(
             ctx,
             &mut self.focus,
-            self.query.is_empty(),
-            self.rows.len(),
-            self.config.resolved_engines.len(),
-            self.config.auto_select_first,
+            KeyNavState {
+                cursor,
+                row_count: self.rows.len(),
+                engine_count: self.config.resolved_engines.len(),
+                auto_select_first: self.config.auto_select_first,
+                selected_row_has_text_actions: selected_has_text_actions,
+            },
         );
         match cmd {
             Some(KeyCommand::ActivateEngine(idx)) => self.activate_engine(idx, ctx, now_secs),
@@ -86,7 +109,16 @@ impl BullApp {
                 if let Some(idx) = self.focus.active_row(self.config.auto_select_first)
                     && let Some(row) = self.rows.get(idx).cloned()
                 {
-                    let resolved = resolve_action(&row, chord);
+                    let effective_chord = if chord == ActionChord::Primary {
+                        match self.focus.row_action() {
+                            RowFocusAction::Primary => ActionChord::Primary,
+                            RowFocusAction::CopyContent => ActionChord::CopyContent,
+                            RowFocusAction::RevealFolder => ActionChord::RevealInExplorer,
+                        }
+                    } else {
+                        chord
+                    };
+                    let resolved = resolve_action(&row, effective_chord);
                     self.execute_resolved(resolved, ctx, now_secs);
                 } else if (self.intents.has_primary_intent()
                     || self.intents.folded == "/t"
@@ -228,6 +260,7 @@ impl BullApp {
             ResolvedAction::CopyText(text) => arboard::Clipboard::new()
                 .and_then(|mut cb| cb.set_text(text))
                 .map_err(|e| e.to_string()),
+            ResolvedAction::CopyFileContent(path) => copy_file_content(&path),
             ResolvedAction::Internal(cmd) => {
                 self.run_internal_command(cmd, ctx);
                 Ok(())
@@ -426,6 +459,18 @@ fn lookup_running_hwnd(item: &Item) -> Option<isize> {
     } else {
         None
     }
+}
+
+fn copy_file_content(path: &std::path::Path) -> Result<(), String> {
+    const MAX_COPY_BYTES: u64 = 2 * 1024 * 1024;
+    let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    if meta.len() > MAX_COPY_BYTES {
+        return Err("File is larger than 2 MB".to_owned());
+    }
+    let text = std::fs::read_to_string(path).map_err(|e| format!("Not valid UTF-8 text: {e}"))?;
+    arboard::Clipboard::new()
+        .and_then(|mut cb| cb.set_text(text))
+        .map_err(|e| e.to_string())
 }
 
 fn unix_now() -> i64 {

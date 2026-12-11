@@ -1,3 +1,15 @@
+/// Selected action within a focused result row (`FocusZone::List`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RowFocusAction {
+    /// Default row action (`Enter` opens/switches).
+    #[default]
+    Primary,
+    /// Inline "Copy file content" button focused via `Right`.
+    CopyContent,
+    /// Inline "Open containing folder" button focused via `Right`.
+    RevealFolder,
+}
+
 /// Keyboard focus zone state machine (`SPEC.md` §6 & §7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FocusZone {
@@ -5,13 +17,16 @@ pub enum FocusZone {
     #[default]
     Input,
     /// Result list row `index` is selected via keyboard navigation.
-    List { index: usize },
+    List {
+        index: usize,
+        action: RowFocusAction,
+    },
     /// Embedded web-engine dock button `index` has keyboard focus.
     Dock { index: usize },
 }
 
 impl FocusZone {
-    /// Moves selection down in the result list (wraps around).
+    /// Moves selection down in the result list (wraps around, resets row action to `Primary`).
     pub fn move_down(&mut self, row_count: usize) {
         if row_count == 0 {
             *self = Self::Input;
@@ -19,9 +34,12 @@ impl FocusZone {
         }
         let next = match *self {
             Self::Input | Self::Dock { .. } => 0,
-            Self::List { index } => (index + 1) % row_count,
+            Self::List { index, .. } => (index + 1) % row_count,
         };
-        *self = Self::List { index: next };
+        *self = Self::List {
+            index: next,
+            action: RowFocusAction::Primary,
+        };
     }
 
     /// Moves selection up in the result list (returns to `Input` from row 0 when `!auto_select_first`).
@@ -33,21 +51,47 @@ impl FocusZone {
         *self = match *self {
             Self::Input | Self::Dock { .. } => Self::List {
                 index: row_count - 1,
+                action: RowFocusAction::Primary,
             },
-            Self::List { index } => {
+            Self::List { index, .. } => {
                 if index == 0 {
                     if auto_select_first {
                         Self::List {
                             index: row_count - 1,
+                            action: RowFocusAction::Primary,
                         }
                     } else {
                         Self::Input
                     }
                 } else {
-                    Self::List { index: index - 1 }
+                    Self::List {
+                        index: index - 1,
+                        action: RowFocusAction::Primary,
+                    }
                 }
             }
         };
+    }
+
+    /// Steps horizontally across inline buttons when focused in `List` on a text-file row.
+    pub fn list_step(&mut self, delta: isize) {
+        if let Self::List { index, action } = *self {
+            let next = match (action, delta > 0) {
+                (RowFocusAction::Primary, true) | (RowFocusAction::RevealFolder, false) => {
+                    RowFocusAction::CopyContent
+                }
+                (RowFocusAction::CopyContent, true) | (RowFocusAction::Primary, false) => {
+                    RowFocusAction::RevealFolder
+                }
+                (RowFocusAction::RevealFolder, true) | (RowFocusAction::CopyContent, false) => {
+                    RowFocusAction::Primary
+                }
+            };
+            *self = Self::List {
+                index,
+                action: next,
+            };
+        }
     }
 
     /// `Tab` enters the dock from input/list, or advances inside the dock.
@@ -63,7 +107,7 @@ impl FocusZone {
         };
     }
 
-    /// `Shift+Tab` returns to `Input` from the dock (or steps back if preferred).
+    /// `Shift+Tab` returns to `Input` from the dock.
     pub fn shift_tab(&mut self) {
         *self = Self::Input;
     }
@@ -89,12 +133,13 @@ impl FocusZone {
 
     /// Clamps list index when the number of rows shrinks.
     pub fn clamp_list(&mut self, row_count: usize) {
-        if let Self::List { index } = *self {
+        if let Self::List { index, action } = *self {
             if row_count == 0 {
                 *self = Self::Input;
             } else if index >= row_count {
                 *self = Self::List {
                     index: row_count - 1,
+                    action,
                 };
             }
         }
@@ -104,9 +149,18 @@ impl FocusZone {
     #[must_use]
     pub const fn active_row(self, auto_select_first: bool) -> Option<usize> {
         match self {
-            Self::List { index } => Some(index),
+            Self::List { index, .. } => Some(index),
             Self::Input if auto_select_first => Some(0),
             Self::Input | Self::Dock { .. } => None,
+        }
+    }
+
+    /// Active inline button focus for the currently focused list row.
+    #[must_use]
+    pub const fn row_action(self) -> RowFocusAction {
+        match self {
+            Self::List { action, .. } => action,
+            Self::Input | Self::Dock { .. } => RowFocusAction::Primary,
         }
     }
 }
@@ -128,5 +182,20 @@ mod tests {
         assert_eq!(zone, FocusZone::Dock { index: 7 });
         zone.shift_tab();
         assert_eq!(zone, FocusZone::Input);
+    }
+
+    #[test]
+    fn test_list_left_right_cycles_text_row_buttons() {
+        let mut zone = FocusZone::Input;
+        zone.move_down(3);
+        assert_eq!(zone.row_action(), RowFocusAction::Primary);
+        zone.list_step(1);
+        assert_eq!(zone.row_action(), RowFocusAction::CopyContent);
+        zone.list_step(1);
+        assert_eq!(zone.row_action(), RowFocusAction::RevealFolder);
+        zone.list_step(-1);
+        assert_eq!(zone.row_action(), RowFocusAction::CopyContent);
+        zone.move_down(3);
+        assert_eq!(zone.row_action(), RowFocusAction::Primary);
     }
 }

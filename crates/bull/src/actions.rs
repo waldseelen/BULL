@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use bull_core::item::{InternalCommand, ItemId, Target};
 use bull_core::shutdown::ShutdownIntent;
@@ -18,6 +18,44 @@ pub enum ActionChord {
     RevealInExplorer,
     /// `Ctrl+Shift+C` — copy full path or result to clipboard.
     CopyPath,
+    /// Inline button — copy UTF-8 text file content to clipboard.
+    CopyContent,
+}
+
+/// Returns `true` if `path` has a recognized plain-text / code / config file extension.
+#[must_use]
+pub fn is_text_file(path: &Path) -> bool {
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "md" | "txt"
+            | "json"
+            | "toml"
+            | "yaml"
+            | "yml"
+            | "csv"
+            | "log"
+            | "ini"
+            | "env"
+            | "xml"
+            | "html"
+            | "css"
+            | "rs"
+            | "ts"
+            | "tsx"
+            | "js"
+            | "jsx"
+            | "py"
+            | "c"
+            | "cpp"
+            | "h"
+            | "hpp"
+            | "ps1"
+            | "sh"
+            | "bat"
+    )
 }
 
 /// Concrete side effect resolved from a `ResultRow` + `ActionChord`.
@@ -37,6 +75,8 @@ pub enum ResolvedAction {
     RevealPath(PathBuf),
     /// Copy text to the system clipboard.
     CopyText(String),
+    /// Read a UTF-8 text file (up to 2 MB) and copy its contents to the clipboard.
+    CopyFileContent(PathBuf),
     /// Execute a built-in `BULL:` internal command.
     Internal(InternalCommand),
     /// Execute a validated Windows shutdown timer command.
@@ -57,6 +97,7 @@ pub fn resolve_action(row: &ResultRow, chord: ActionChord) -> ResolvedAction {
         RowKind::Path(path) => match chord {
             ActionChord::RevealInExplorer => ResolvedAction::RevealPath(path.clone()),
             ActionChord::CopyPath => ResolvedAction::CopyText(path.display().to_string()),
+            ActionChord::CopyContent => ResolvedAction::CopyFileContent(path.clone()),
             ActionChord::RunAsAdmin => ResolvedAction::LaunchTarget {
                 item_id: None,
                 target: Target::File(path.clone()),
@@ -109,10 +150,12 @@ pub fn resolve_action(row: &ResultRow, chord: ActionChord) -> ResolvedAction {
                     .map_or(ResolvedAction::CopyText(item.title.clone()), |p| {
                         ResolvedAction::CopyText(p.display().to_string())
                     }),
+                ActionChord::CopyContent => ResolvedAction::None,
             },
             Target::File(path) | Target::Folder(path) => match chord {
                 ActionChord::RevealInExplorer => ResolvedAction::RevealPath(path.clone()),
                 ActionChord::CopyPath => ResolvedAction::CopyText(path.display().to_string()),
+                ActionChord::CopyContent => ResolvedAction::CopyFileContent(path.clone()),
                 ActionChord::RunAsAdmin => ResolvedAction::LaunchTarget {
                     item_id: Some(item.id),
                     target: item.target.clone(),
