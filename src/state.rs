@@ -150,7 +150,7 @@ impl App {
             .map(|e| (e.id.as_str(), e.icon.as_str()))
             .chain([("bull", "")])
         {
-            if let Some(icon) = graphics::svg(id, path, self.light) {
+            if let Some(icon) = icons::svg(id, path, self.light) {
                 self.canvas.images.insert(id.into(), icon);
             }
         }

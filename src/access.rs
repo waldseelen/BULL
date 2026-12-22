@@ -173,7 +173,7 @@ impl Access {
             }
             self.geometry = geometry;
             let count = self.buttons.len().min(10);
-            let left = 300. - 27.5 * count as f32;
+            let left = dock_left(count);
             MoveWindow(self.list, 0, px(rows_y), px(WIDTH), px(rows_h.max(0.)), 0);
             for (i, b) in self.buttons.iter().enumerate() {
                 let active = (first..first + count).contains(&i);
@@ -184,15 +184,15 @@ impl Access {
                     ..Default::default()
                 };
                 if active {
-                    let x = px(left + (i - first) as f32 * 55.);
+                    let x = px(left + (i - first) as f32 * DOCK_SLOT);
                     let y = px(dock_y + 3.);
                     spec.rect = RECT {
                         left: x,
                         top: y,
-                        right: x + px(55.),
+                        right: x + px(DOCK_SLOT),
                         bottom: y + px(60.),
                     };
-                    MoveWindow(*b, x, y, px(55.), px(60.), 0);
+                    MoveWindow(*b, x, y, px(DOCK_SLOT), px(60.), 0);
                 }
                 ShowWindow(*b, if active { SW_SHOWNA } else { SW_HIDE });
                 SendMessageW(

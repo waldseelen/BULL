@@ -32,7 +32,7 @@ Ordinary queries start with web search. Exact aliases, URLs, calculations and co
 1. Download [BULL.exe](https://github.com/waldseelen/BULL/releases/latest/download/BULL.exe), put it in a permanent folder, and run it. The executable includes the icons. No installer or Rust toolchain is required.
 2. Open Settings with <kbd>Ctrl</kbd> + <kbd>,</kbd> or right-click the tray icon. **General** controls the global shortcut and launch at sign-in, which is enabled by default.
 3. In **Folders & Index → Indexed folders**, choose the folders you want BULL to search. The list starts empty. BULL indexes names and paths under those roots.
-4. In **Appearance**, pick a theme, move the bar with the nine-position grid, or set X and Y separately. Scale ranges from 50% to 150%. Desktop blur depends on Windows and its transparency settings.
+4. In **Appearance**, pick a theme, move the bar with the nine-position grid, or set X and Y separately. Scale ranges from 50% to 150%; small scales keep text at a readable size. Background blur needs Windows 11. On older versions the two surfaces are translucent without blur, and with Windows transparency effects off they are solid.
 
 **Prefer Win + Space?** Set it in General. While BULL is running, that combination opens BULL instead of switching keyboard languages. Quit BULL or choose a different shortcut to restore the Windows behavior.
 
@@ -115,6 +115,12 @@ try {
 } finally {
     Remove-Item Env:BULL_TEST_PROFILE
 }
+```
+
+After a change to drawing or windowing, check what Windows actually composites. The test covers the primary screen with a test pattern for a few seconds per scenario, waits until the keyboard and mouse are idle, and writes captures to `target\composition`.
+
+```powershell
+cargo test --release --locked --test composition -- --ignored --nocapture
 ```
 
 [Architecture](ARCHITECTURE.md) · [Product specification](SPEC.md) · [Verification log](PROGRESS.md) · [Legacy source](https://github.com/waldseelen/BULL/tree/legacy)

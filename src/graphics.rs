@@ -13,52 +13,18 @@ use windows::{
     core::{Result, w},
 };
 
-pub fn svg(id: &str, path: &str, light: bool) -> Option<Vec<u8>> {
-    use resvg::{
-        tiny_skia::*,
-        usvg::{self, TreeParsing},
-    };
-    let custom = if !path.is_empty() && local_root(path) {
-        std::fs::read(expand(path))
-            .ok()
-            .filter(|x| x.len() < 2097152)
-    } else {
-        None
-    };
-    let data = if let Some(bytes) = &custom {
-        bytes.as_slice()
-    } else {
-        match id {
-            "chatgpt" => include_bytes!("../assets/engines/chatgpt.svg").as_slice(),
-            "claude" => include_bytes!("../assets/engines/claude.svg").as_slice(),
-            "gemini" => include_bytes!("../assets/engines/gemini.svg").as_slice(),
-            "github" => include_bytes!("../assets/engines/github.svg").as_slice(),
-            "google" => include_bytes!("../assets/engines/google.svg").as_slice(),
-            "perplexity" => include_bytes!("../assets/engines/perplexity.svg").as_slice(),
-            "youtube" => include_bytes!("../assets/engines/youtube.svg").as_slice(),
-            "youtubemusic" => include_bytes!("../assets/engines/youtubemusic.svg").as_slice(),
-            "bull" => include_bytes!("../assets/logo/bull.svg").as_slice(),
-            _ => return None,
-        }
-    };
-    let raw = usvg::Tree::from_data(data, &usvg::Options::default()).ok()?;
-    let tree = resvg::Tree::from_usvg(&raw);
-    let mut p = Pixmap::new(64, 64)?;
-    tree.render(
-        Transform::from_scale(64. / tree.size.width(), 64. / tree.size.height()),
-        &mut p.as_mut(),
-    );
-    let mut buf = p.take();
-    for x in buf.as_chunks_mut::<4>().0 {
-        x.swap(0, 2);
-        if light && matches!(id, "bull" | "github") {
-            x[0] = 0;
-            x[1] = 0;
-            x[2] = 0
-        }
-    }
-    Some(buf)
+mod surface;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Face {
+    Regular,
+    Medium,
+    /// Right-aligned body text.
+    Trailing,
+    /// Centred Segoe MDL2 glyph.
+    Icon,
 }
+
 fn color(rgb: u32, a: f32) -> D2D1_COLOR_F {
     D2D1_COLOR_F {
         r: ((rgb >> 16) & 255) as f32 / 255.,
@@ -75,10 +41,18 @@ fn rect([x, y, w, h]: [f32; 4]) -> D2D_RECT_F {
         bottom: y + h,
     }
 }
+fn rounded(area: [f32; 4], radius: f32) -> D2D1_ROUNDED_RECT {
+    D2D1_ROUNDED_RECT {
+        rect: rect(area),
+        radiusX: radius,
+        radiusY: radius,
+    }
+}
 pub struct Canvas {
     rt: ID2D1DCRenderTarget,
     write: IDWriteFactory,
-    formats: HashMap<u32, IDWriteTextFormat>,
+    families: [windows::core::PCWSTR; 2],
+    formats: HashMap<(u32, Face), IDWriteTextFormat>,
     brush: ID2D1SolidColorBrush,
     pub images: HashMap<String, Vec<u8>>,
     scale: f32,
@@ -87,6 +61,29 @@ pub struct Canvas {
     old: HGDIOBJ,
     size: SIZE,
 }
+
+/// The optical sizes ship with Windows 11; older systems use Segoe UI.
+fn families(write: &IDWriteFactory) -> [windows::core::PCWSTR; 2] {
+    let installed = |name| unsafe {
+        let mut fonts = None;
+        let (mut index, mut exists) = (0, Default::default());
+        write.GetSystemFontCollection(&mut fonts, false).is_ok()
+            && fonts.is_some_and(|f| f.FindFamilyName(name, &mut index, &mut exists).is_ok())
+            && exists.as_bool()
+    };
+    [
+        w!("Segoe UI Variable Text"),
+        w!("Segoe UI Variable Display"),
+    ]
+    .map(|name| {
+        if installed(name) {
+            name
+        } else {
+            w!("Segoe UI")
+        }
+    })
+}
+
 impl Canvas {
     pub fn new() -> Result<Self> {
         unsafe {
@@ -104,6 +101,7 @@ impl Canvas {
             rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             Ok(Self {
                 rt,
+                families: families(&write),
                 write,
                 formats: HashMap::new(),
                 brush,
@@ -186,68 +184,78 @@ impl Canvas {
             Ok(())
         }
     }
-    pub fn surface(&self, area: [f32; 4], radius: f32, palette: &glass::Palette, alpha: f32) {
-        self.fill(area, radius, palette.bg, alpha);
-        let [x, y, w, h] = area;
-        let line = 1. / self.scale;
-        unsafe {
-            self.brush.SetColor(&color(palette.edge, palette.stroke));
-            self.rt.DrawRoundedRectangle(
-                &D2D1_ROUNDED_RECT {
-                    rect: rect([x + line / 2., y + line / 2., w - line, h - line]),
-                    radiusX: radius,
-                    radiusY: radius,
-                },
-                &self.brush,
-                line,
-                None,
-            );
-        }
-    }
     pub fn fill(&self, area: [f32; 4], radius: f32, rgb: u32, alpha: f32) {
         unsafe {
             self.brush.SetColor(&color(rgb, alpha));
-            self.rt.FillRoundedRectangle(
-                &D2D1_ROUNDED_RECT {
-                    rect: rect(area),
-                    radiusX: radius,
-                    radiusY: radius,
-                },
-                &self.brush,
-            )
+            self.rt
+                .FillRoundedRectangle(&rounded(area, radius), &self.brush)
         }
     }
-    pub fn text(&mut self, s: &str, area: [f32; 4], size: u32, rgb: u32) {
-        let icon = s.starts_with(|c: char| ('\u{e000}'..='\u{f8ff}').contains(&c));
-        let key = if icon { size + 1000 } else { size };
+    /// A hairline of one physical pixel on the pixel grid.
+    pub fn rule(&self, x: f32, y: f32, width: f32, rgb: u32, alpha: f32) {
+        let y = (y * self.scale).round() / self.scale;
+        self.fill([x, y, width, 1. / self.scale], 0., rgb, alpha)
+    }
+    fn format(&mut self, size: u32, face: Face) -> Option<IDWriteTextFormat> {
+        if let Some(f) = self.formats.get(&(size, face)) {
+            return Some(f.clone());
+        }
         unsafe {
-            if let std::collections::hash_map::Entry::Vacant(slot) = self.formats.entry(key) {
-                let Ok(f) = self.write.CreateTextFormat(
-                    if icon {
+            let [text, display] = self.families;
+            let f = self
+                .write
+                .CreateTextFormat(
+                    if face == Face::Icon {
                         w!("Segoe MDL2 Assets")
+                    } else if size >= 22 {
+                        display
                     } else {
-                        w!("Segoe UI Variable")
+                        text
                     },
                     None,
-                    DWRITE_FONT_WEIGHT_NORMAL,
+                    if face == Face::Medium {
+                        DWRITE_FONT_WEIGHT_MEDIUM
+                    } else {
+                        DWRITE_FONT_WEIGHT_NORMAL
+                    },
                     DWRITE_FONT_STYLE_NORMAL,
                     DWRITE_FONT_STRETCH_NORMAL,
                     size as f32,
                     w!("en-US"),
-                ) else {
-                    return;
-                };
-                let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-                let _ = f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-                if icon {
+                )
+                .ok()?;
+            let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+            let _ = f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            match face {
+                Face::Icon => {
                     let _ = f.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
                 }
-                slot.insert(f);
+                Face::Trailing => {
+                    let _ = f.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
+                }
+                _ => {
+                    if let Ok(sign) = self.write.CreateEllipsisTrimmingSign(&f) {
+                        let trimming = DWRITE_TRIMMING {
+                            granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                            ..Default::default()
+                        };
+                        let _ = f.SetTrimming(&trimming, &sign);
+                    }
+                }
             }
+            self.formats.insert((size, face), f.clone());
+            Some(f)
+        }
+    }
+    pub fn text(&mut self, s: &str, area: [f32; 4], size: u32, face: Face, rgb: u32) {
+        let Some(format) = self.format(size, face) else {
+            return;
+        };
+        unsafe {
             self.brush.SetColor(&color(rgb, 1.));
             self.rt.DrawText(
                 &s.encode_utf16().collect::<Vec<_>>(),
-                &self.formats[&key],
+                &format,
                 &rect(area),
                 &self.brush,
                 D2D1_DRAW_TEXT_OPTIONS_CLIP,
@@ -255,11 +263,38 @@ impl Canvas {
             )
         }
     }
+    pub fn measure(&mut self, s: &str, size: u32) -> f32 {
+        let Some(f) = self.format(size, Face::Regular) else {
+            return 0.;
+        };
+        unsafe {
+            let Ok(layout) = self.write.CreateTextLayout(
+                &s.encode_utf16().collect::<Vec<_>>(),
+                &f,
+                20000.,
+                100.,
+            ) else {
+                return 0.;
+            };
+            let mut m = DWRITE_TEXT_METRICS::default();
+            let _ = layout.GetMetrics(&mut m);
+            m.widthIncludingTrailingWhitespace
+        }
+    }
     pub fn image(&self, key: &str, x: f32, y: f32, d: f32) -> bool {
         let Some(buf) = self.images.get(key) else {
             return false;
         };
-        let side = ((buf.len() / 4) as f64).sqrt() as u32;
+        let mut side = ((buf.len() / 4) as f64).sqrt() as usize;
+        let target = (d * self.scale).round().max(1.) as usize;
+        let small;
+        let pixels = if side > target {
+            small = downscale(buf, side, target);
+            side = target;
+            &small
+        } else {
+            buf
+        };
         let props = D2D1_BITMAP_PROPERTIES {
             pixelFormat: D2D1_PIXEL_FORMAT {
                 format: DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -268,19 +303,21 @@ impl Canvas {
             dpiX: 96.,
             dpiY: 96.,
         };
+        let snap = |v: f32| (v * self.scale).round() / self.scale;
         unsafe {
             if let Ok(b) = self.rt.CreateBitmap(
                 D2D_SIZE_U {
-                    width: side,
-                    height: side,
+                    width: side as u32,
+                    height: side as u32,
                 },
-                Some(buf.as_ptr().cast()),
-                side * 4,
+                Some(pixels.as_ptr().cast()),
+                side as u32 * 4,
                 &props,
             ) {
+                let drawn = target as f32 / self.scale;
                 self.rt.DrawBitmap(
                     &b,
-                    Some(&rect([x, y, d, d])),
+                    Some(&rect([snap(x), snap(y), drawn, drawn])),
                     1.,
                     D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
                     None,
@@ -297,25 +334,6 @@ impl Drop for Canvas {
             SelectObject(self.dc, self.old);
             DeleteObject(self.bitmap);
             DeleteDC(self.dc);
-        }
-    }
-}
-
-impl Canvas {
-    pub fn measure(&self, s: &str, size: u32) -> f32 {
-        unsafe {
-            let Some(f) = self.formats.get(&size) else {
-                return 0.;
-            };
-            let Ok(layout) =
-                self.write
-                    .CreateTextLayout(&s.encode_utf16().collect::<Vec<_>>(), f, 20000., 100.)
-            else {
-                return 0.;
-            };
-            let mut m = DWRITE_TEXT_METRICS::default();
-            let _ = layout.GetMetrics(&mut m);
-            m.widthIncludingTrailingWhitespace
         }
     }
 }

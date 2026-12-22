@@ -22,9 +22,11 @@ use windows_sys::Win32::{
 mod apps;
 mod glass;
 mod graphics;
+mod icons;
 mod native;
 mod settings;
 mod store;
+mod style;
 mod tray_menu;
 mod win_space;
 mod worker;
@@ -54,6 +56,7 @@ fn bitmap_info(w: i32, h: i32) -> BITMAPINFO {
 }
 const WAKE: u32 = WM_APP + 1;
 mod looping;
+mod paint;
 mod preferences;
 fn main() {
     std::panic::set_hook(Box::new(|info| {

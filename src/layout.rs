@@ -9,6 +9,10 @@ pub const DOCK_TOTAL: f32 = 86.;
 pub const PANEL_PAD: f32 = 6.;
 pub const WORK_PAD: f32 = 8.;
 pub const DRAG_THRESHOLD: i32 = 5;
+pub const DOCK_SLOT: f32 = 55.;
+pub const DOCK_PAD: f32 = 13.;
+pub const PANEL_RADIUS: f32 = 21.;
+pub const DOCK_RADIUS: f32 = 24.;
 
 pub const POSITION_PRESETS: &[(&str, usize, usize)] = &[
     ("top-left", 0, 0),
@@ -61,6 +65,31 @@ impl Default for Placement {
             flip: false,
         }
     }
+}
+
+/// One floating surface in DIPs, as `[x, y, width, height]` plus corner radius.
+pub type Surface = ([f32; 4], f32);
+
+pub fn dock_left(count: usize) -> f32 {
+    (WIDTH - count as f32 * DOCK_SLOT) / 2.
+}
+
+/// The launcher panel and the compact engine dock. Drawing, the backdrop and the
+/// composition test all read the shapes from here.
+pub fn surfaces(panel_h: f32, count: usize) -> [Surface; 2] {
+    let dock_w = count as f32 * DOCK_SLOT + 2. * DOCK_PAD;
+    [
+        ([0., 0., WIDTH, panel_h], PANEL_RADIUS),
+        (
+            [
+                dock_left(count) - DOCK_PAD,
+                panel_h + DOCK_GAP,
+                dock_w,
+                DOCK_H,
+            ],
+            DOCK_RADIUS,
+        ),
+    ]
 }
 
 pub fn preset_xy(name: &str) -> Option<(usize, usize)> {

@@ -59,7 +59,7 @@ dependencies = [
 
 [[package]]
 name = "bull"
-version = "1.1.0"
+version = "1.1.1"
 dependencies = [
  "ignore",
  "memchr",
@@ -70,6 +70,7 @@ dependencies = [
  "toml",
  "url",
  "windows",
+ "windows-numerics",
  "windows-sys",
 ]
 
