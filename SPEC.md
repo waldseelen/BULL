@@ -339,7 +339,7 @@ Persist user configuration in any clean, human-editable format under the user's 
 | `ui_scale` | `1.0` | Multiplier on monitor DPI scale (`0.5–1.5`) |
 | `position` | `"top"` | `top`, `center`, `bottom` or `custom` on the active monitor |
 | `position_x`, `position_y` | `50`, `12` | Custom anchor as percentages of available travel |
-| `opacity` | `92` | 50–100 percent when system and app transparency are enabled. Use desktop acrylic behind the panel and dock where supported. |
+| `opacity` | `92` | 50–100 percent when system and app transparency are enabled. Blur what is behind the panel and dock on Windows 11; otherwise use plain alpha. Nothing is painted outside the two surfaces. |
 | `auto_select_first` | `false` | `false`: `Enter` searches web until `↓` selects a local result |
 | `max_results` | `8` | Maximum visible rows (e.g., `4–12`) |
 | `sources.apps.enabled` | `true` | — |

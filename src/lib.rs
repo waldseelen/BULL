@@ -104,5 +104,7 @@ mod query;
 pub use query::*;
 mod layout;
 pub use layout::*;
+mod raster;
+pub use raster::*;
 mod prefs;
 pub use prefs::*;
