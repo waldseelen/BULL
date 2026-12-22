@@ -97,6 +97,8 @@ pub fn fields(c: &Config) -> Vec<Field> {
                 .map(|e| e.id.clone())
                 .collect::<Vec<_>>()
                 .join("|")
+        } else if key == "web.order" {
+            "Select an engine above and use Ctrl+Up / Ctrl+Down, or enter IDs separated by semicolons.".into()
         } else if !options.is_empty() {
             options.to_owned()
         } else if entry.is_array() {
@@ -140,8 +142,14 @@ pub fn fields(c: &Config) -> Vec<Field> {
             all.push(shortcut(kind, name, target));
         }
     }
-    for e in c.dock() {
-        all.push(engine(&e));
+    let dock_start = all
+        .iter()
+        .position(|f| f.group == "Web & Dock")
+        .unwrap_or(all.len());
+    for (i, e) in c.dock().iter().enumerate() {
+        let mut entry = engine(e);
+        entry.label = format!("{:02}   {}", i + 1, e.label);
+        all.insert(dock_start + i, entry);
     }
     all
 }
@@ -174,7 +182,7 @@ pub fn engine(e: &Engine) -> Field {
             e.search.clone(),
             e.icon.clone(),
         ],
-        help: "HTTPS search template must contain {q} once. Icon is an optional local SVG.".into(),
+        help: "Ctrl+Up / Ctrl+Down to reorder. Use {q} once in the HTTPS search URL. Optional local SVG icon.".into(),
         is_bool: false,
     }
 }

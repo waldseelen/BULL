@@ -79,11 +79,17 @@ impl Access {
             .enumerate()
             .map(|(i, row)| {
                 format!(
-                    "{}, {}{}",
+                    "{}, {}{}{}",
                     row.title,
                     row.kind.label(),
                     if running.get(i).is_some_and(|x| *x != 0) {
                         ", running"
+                    } else {
+                        ""
+                    },
+                    if matches!(row.kind, Kind::File | Kind::Path) && effects::is_text(&row.target)
+                    {
+                        ", Left or Right for Copy text and Show folder"
                     } else {
                         ""
                     }

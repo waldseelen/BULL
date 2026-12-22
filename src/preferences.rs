@@ -46,6 +46,14 @@ impl App {
         }
         let focus = unsafe { GetFocus() };
         match (m, key) {
+            (2, 38 | 40)
+                if !s.on_appearance()
+                    && s.field
+                        .as_ref()
+                        .is_some_and(|f| f.key.starts_with("Engine:") && f.key != "Engine:") =>
+            {
+                self.setting_message(if key == 38 { 73 } else { 74 }, 0);
+            }
             (2, 70) => unsafe {
                 s.clear_appearance_focus();
                 SetFocus(s.filter);
@@ -192,7 +200,7 @@ impl App {
                     s.info(&title(s.edits[3]).replace("{q}", "example%20query"));
                 }
             }
-            60..=62 | 72 if code == 0 => {
+            60..=62 | 72..=74 if code == 0 => {
                 if id == 62 && !ask(s.w, "Remove this shortcut or custom override?") {
                     return;
                 }
@@ -283,12 +291,16 @@ impl App {
                 let st = s.appearance_state();
                 s.info("Saving…");
                 let result = st.apply_to(&self.c).and_then(|next| {
+                    let theme_changed = next.theme != self.c.theme;
                     if *self.c == next {
                         return store::unchanged(&self.c);
                     }
                     store::unchanged(&self.c)?;
                     store::save(&next)?;
                     self.c = Arc::new(next);
+                    if theme_changed {
+                        self.assets();
+                    }
                     if self.visible {
                         self.draw();
                     }

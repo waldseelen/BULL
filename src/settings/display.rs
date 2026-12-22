@@ -163,6 +163,7 @@ impl Settings {
                     3 => name == "hotkey" || name.starts_with("key:"),
                     9 | 10 => f.is_some_and(|x| x.group == "Privacy"),
                     11 => name == "sources.files.roots",
+                    13 | 14 => name.starts_with("Engine:") && name != "Engine:",
                     _ => true,
                 }
             };

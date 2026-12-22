@@ -13,7 +13,27 @@ impl Settings {
             .take(f.values.len())
             .map(|w| title(*w).trim().to_owned())
             .collect();
-        if op == 72 {
+        if matches!(op, 73 | 74) {
+            let id = f.key.strip_prefix("Engine:").ok_or("Select an engine")?;
+            if self.dirty {
+                n = self.edit(c, 60)?;
+            }
+            let mut ids: Vec<_> = n.dock().into_iter().map(|e| e.id).collect();
+            let index = ids
+                .iter()
+                .position(|x| x == id)
+                .ok_or("Save the new engine ID first")?;
+            let to = if op == 73 {
+                index.checked_sub(1)
+            } else {
+                Some(index + 1)
+            };
+            let other = to
+                .filter(|i| *i < ids.len())
+                .ok_or("Already at the edge of the dock")?;
+            ids.swap(index, other);
+            n.web.order = ids;
+        } else if op == 72 {
             let mut v = Value::try_from(c).unwrap();
             let default = Value::try_from(&d).unwrap();
             for (page, key, _, _) in PREFS {
@@ -44,6 +64,17 @@ impl Settings {
                 }
                 "Engine" => {
                     n.web.engines.retain(|x| x.id != id);
+                    if !engines().iter().any(|e| e.id == id) {
+                        if op == 60 && !id.is_empty() {
+                            for entry in &mut n.web.order {
+                                if entry == id {
+                                    *entry = a[0].clone();
+                                }
+                            }
+                        } else {
+                            n.web.order.retain(|x| x != id);
+                        }
+                    }
                     if op == 60 {
                         if id != a[0] && n.dock().iter().any(|e| e.id == a[0]) {
                             return Err("Engine ID already exists".into());

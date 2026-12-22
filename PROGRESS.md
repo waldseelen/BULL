@@ -1,4 +1,12 @@
 # Implementation ledger
+
+## 2026-12-22 — BULL v1.1.0
+- Dock reorder actions persist IDs, preserve selection, and remove stale order entries when deleting a custom engine. The launcher uses native acrylic where supported, thin outlines, category labels and keyboard-selectable action icons.
+- Windows 11 x64, build 26200. A live isolated profile reported DWM backdrop type 3 while visible and no visible backdrop after hiding. Ctrl+Down changed the first two engine IDs on disk and Move up restored them. Checked native light and dark frames at 50%, 100%, and 150% requested scale.
+- `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo build --release --locked` exited 0.
+- `cargo test --locked` passed 29 tests. The isolated native_profile and instance suites and the release search performance test passed separately (32 total).
+- `cargo test --release --locked --test search performance -- --ignored --nocapture` measured ranking only across 200,000 synthetic paths. Median 1.2661 ms, p95 2.2452 ms. This excludes rendering and disk traversal.
+- Physical multi-monitor behavior and older Windows backdrop fallback were not tested in this pass.
 ## 2026-12-22 — Native Windows launcher handoff
 - Preserve the previous main tip as legacy. Exclude generated test profiles and local build outputs.
 - Settings now save on form exit or slider release. Win+Space is opt-in.

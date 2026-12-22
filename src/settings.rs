@@ -7,6 +7,7 @@ mod controls;
 mod display;
 mod preview;
 mod theme;
+pub use theme::accent_hex;
 mod wnd;
 
 pub use appearance::{AppearanceState, KeyOutcome, Layout as AppLayout};
@@ -39,6 +40,8 @@ pub const BTN_LABELS: &[&str] = &[
     "Reset learning",
     "Browse…",
     "Reset section",
+    "Move up",
+    "Move down",
 ];
 
 const LBS_OWNERDRAWFIXED: u32 = 0x0010;
@@ -194,6 +197,8 @@ impl Settings {
                 ("Reset learning", 648, 510, 140),
                 ("Browse…", 770, 468, 120),
                 ("Reset section", 212, 510, 148),
+                ("Move up", 506, 510, 116),
+                ("Move down", 630, 510, 116),
             ]
             .iter()
             .enumerate()

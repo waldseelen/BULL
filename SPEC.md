@@ -336,8 +336,10 @@ Persist user configuration in any clean, human-editable format under the user's 
 | `theme` | `"system"` | `system`, `dark`, `light` |
 | `accent` | `"green"` | User-selectable accent palette |
 | `reduced_motion` | `"system"` | `system`, `on`, `off` |
-| `ui_scale` | `1.0` | Multiplier on monitor DPI scale (e.g., `0.8–1.5`) |
-| `position` | `"top"` | `top`, `center`, `bottom` on active monitor |
+| `ui_scale` | `1.0` | Multiplier on monitor DPI scale (`0.5–1.5`) |
+| `position` | `"top"` | `top`, `center`, `bottom` or `custom` on the active monitor |
+| `position_x`, `position_y` | `50`, `12` | Custom anchor as percentages of available travel |
+| `opacity` | `92` | 50–100 percent when system and app transparency are enabled. Use desktop acrylic behind the panel and dock where supported. |
 | `auto_select_first` | `false` | `false`: `Enter` searches web until `↓` selects a local result |
 | `max_results` | `8` | Maximum visible rows (e.g., `4–12`) |
 | `sources.apps.enabled` | `true` | — |
@@ -345,7 +347,7 @@ Persist user configuration in any clean, human-editable format under the user's 
 | `sources.apps.exclude` | `["Uninstall*", "*Uninstall", "*Readme*", "*Help*", "*Documentation*", "*Release Notes*"]` | Glob patterns |
 | `sources.files.enabled` | `true` | — |
 | `sources.files.priority` | `70` | Ranking weight (`priority / 100`) |
-| `sources.files.roots` | `["<user_projects>", "<notes_dir>"]` | Directories to index recursively |
+| `sources.files.roots` | `[]` | Directories to index recursively |
 | `sources.files.exclude` | `["node_modules", ".git", "target", ".next", "dist", "build", "__pycache__", ".venv", "*.tmp", "~$*"]` | Glob patterns |
 | `sources.files.include_folders` | `true` | — |
 | `sources.files.respect_gitignore` | `false` | — |
@@ -353,6 +355,7 @@ Persist user configuration in any clean, human-editable format under the user's 
 | `sources.files.max_entries` | `200000` | Combined entry cap across all roots |
 | `sources.calculator.enabled` | `true` | — |
 | `web.default_engine` | `"google"` | Must match a merged engine `id` |
+| `web.order` | `[]` | Unique engine IDs in dock order. Move a selected engine with Ctrl+Up or Ctrl+Down. |
 | `web.engines` | `[]` | Custom/override engine definitions (see §3.3) |
 
 ### Hotkey Recording Rules (Settings UI)

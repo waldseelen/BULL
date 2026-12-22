@@ -1,15 +1,6 @@
 use super::*;
 use native::*;
 use state::{App, DragState, Focus};
-pub fn accent(c: &Config) -> u32 {
-    match c.accent.as_str() {
-        "blue" => 0x59aaff,
-        "orange" => 0xffab58,
-        "violet" => 0xb49bfa,
-        "pink" => 0xff81af,
-        _ => 0x34d399,
-    }
-}
 fn work_area(w: HWND) -> (WorkArea, f32) {
     let (r, dpi) = bounds(w);
     (
@@ -145,7 +136,7 @@ impl App {
         }
         let i = ((y - p.rows_y) / ROW) as usize;
         if let Some(r) = self.results.rows.get(i) {
-            let text = effects::is_text(&r.target);
+            let text = matches!(r.kind, Kind::File | Kind::Path) && effects::is_text(&r.target);
             self.focus = Focus::Row(i);
             self.inline = 0;
             let a = if text && x > 510. {
@@ -213,38 +204,27 @@ impl App {
         );
         let g = &mut self.canvas;
         g.begin(WIDTH, p.total_h, self.scale)?;
-        let (bg, fg, muted, edge) = if self.light {
-            (0xf7f7f8, 0x16171a, 0x54575b, 0xffffff)
-        } else {
-            (0x191b21, 0xf6f6f8, 0xbdc1cb, 0x868b98)
-        };
-        let accent = accent(&self.c);
+        let palette = glass::Palette::new(self.light);
+        let glass::Palette { bg, fg, muted, .. } = palette;
+        let accent = settings::accent_hex(&self.c.accent, self.light);
         let alpha = effective_opacity(&self.c, store::setting("EnableTransparency"));
-        let border_alpha = edge_alpha(alpha);
-        for (x, y, w, height, r) in [
-            (0., 0., WIDTH, p.panel_h, 25.),
-            (
-                left - 13.,
-                p.dock_y,
-                (count as f32) * 55. + 26.,
-                DOCK_H,
-                33.,
-            ),
-        ] {
-            g.fill([x, y, w, height], r, edge, border_alpha);
-            g.fill([x + 1., y + 1., w - 2., height - 2.], r - 1., bg, alpha)
+        let shape = glass::Shape::new(&p, left, count);
+        for (area, radius) in shape.panels {
+            g.surface(area, radius, &palette, alpha);
         }
         let bar_y = p.bar_y;
         g.image("bull", 10., bar_y + 13., 50.);
         let hint = match self.focus {
             Focus::Dock(i) => self.dock.get(i).map_or("", |e| &e.label),
-            Focus::Row(i) => {
-                if self.running.get(i).is_some_and(|x| *x != 0) && self.c.switch_running {
-                    "Switch"
+            Focus::Row(i) => self.results.rows.get(i).map_or("", |r| {
+                if self.inline == 1 {
+                    "Copy text"
+                } else if self.inline == 2 {
+                    "Show folder"
                 } else {
-                    "Open"
+                    r.kind.label()
                 }
-            }
+            }),
             Focus::Input if self.results.primary => "Run",
             Focus::Input if self.results.scoped => "Local",
             Focus::Input => self
@@ -286,7 +266,7 @@ impl App {
             let px = g.measure(&pos, 26).min(360.);
             g.fill([67. + px, bar_y + 23., 2., 30.], 1., accent, 1.)
         }
-        g.text(hint, [452., bar_y, 102., HEAD], 14, muted);
+        g.text(hint, [444., bar_y, 102., HEAD], 14, muted);
         g.fill([550., bar_y + 25., 30., 26.], 7., fg, 0.1);
         g.text("↵", [557., bar_y + 23., 26., 28.], 18, fg);
         if !self.results.rows.is_empty() || !self.notice.is_empty() {
@@ -301,21 +281,16 @@ impl App {
                 g.fill([10., y + 13., 3., 28.], 2., accent, 1.)
             }
             if !g.image(&r.target, 25., y + 10., 34.) {
-                let symbol = match r.kind {
-                    Kind::Calc => "=",
-                    Kind::Folder => "▤",
-                    Kind::App => "◈",
-                    Kind::Command => "›",
-                    Kind::Shutdown => "◷",
-                    Kind::Error => "!",
-                    Kind::Url | Kind::Web => "↗",
-                    _ => "≡",
-                };
-                g.fill([25., y + 10., 34., 34.], 9., fg, 0.1);
-                g.text(symbol, [34., y + 9., 25., 35.], 21, fg)
+                g.fill([25., y + 10., 34., 34.], 9., fg, 0.07);
+                g.text(glass::kind_icon(r.kind), [25., y + 10., 34., 34.], 18, fg)
             }
             let running = self.running.get(i).is_some_and(|n| *n != 0);
-            let detail = if running { "Running" } else { &r.detail };
+            let category = if running { "Running" } else { r.kind.label() };
+            let detail = if r.detail.is_empty() || r.detail == category {
+                category.to_owned()
+            } else {
+                format!("{category}  ·  {}", r.detail)
+            };
             g.text(&r.title, [76., y + 4., 355., 25.], 17, fg);
             let off = if running {
                 g.fill([77., y + 36., 7., 7.], 4., accent, 1.);
@@ -323,26 +298,26 @@ impl App {
             } else {
                 0.
             };
-            g.text(detail, [76. + off, y + 28., 355., 21.], 13, muted);
+            g.text(&detail, [76. + off, y + 28., 355., 21.], 13, muted);
             if effects::is_text(&r.target) && matches!(r.kind, Kind::File | Kind::Path) {
-                for (n, label) in ["Copy", "Show"].iter().enumerate() {
-                    let x = 446. + n as f32 * 65.;
-                    if active && self.inline == n + 1 {
-                        g.fill([x - 7., y + 12., 60., 30.], 8., accent, 0.28)
-                    }
-                    g.text(label, [x, y, 60., ROW], 14, fg)
+                for (n, icon) in ["\u{e8c8}", "\u{e838}"].iter().enumerate() {
+                    let x = 456. + n as f32 * 65.;
+                    let selected = active && self.inline == n + 1;
+                    g.fill(
+                        [x, y + 10., 36., 35.],
+                        10.,
+                        if selected { accent } else { fg },
+                        if selected { 0.28 } else { 0.055 },
+                    );
+                    g.text(icon, [x, y, 36., ROW], 16, fg)
                 }
             } else {
-                let verb = match r.kind {
-                    Kind::Calc => "Copy",
-                    Kind::Shutdown if r.title.starts_with("Cancel") => "Cancel",
-                    Kind::Shutdown => "Schedule",
-                    Kind::Web => "Search",
-                    Kind::Command => "Run",
-                    _ if running && self.c.switch_running => "Switch",
-                    _ => "Open",
-                };
-                g.text(verb, [506., y, 82., ROW], 14, muted)
+                g.text(
+                    glass::action_icon(r.kind, running && self.c.switch_running),
+                    [526., y, 44., ROW],
+                    17,
+                    if active { fg } else { muted },
+                )
             }
         }
         if !self.notice.is_empty() {
@@ -368,6 +343,12 @@ impl App {
                 g.text(&(j + 1).to_string(), [x + 38., y - 26., 15., 19.], 13, bg)
             }
         }
-        g.finish(self.w, pos)
+        g.finish(self.w, pos)?;
+        if alpha < 1. && unsafe { IsWindowVisible(self.w) } != 0 {
+            self.glass.show(self.w, pos, shape, self.light);
+        } else {
+            self.glass.hide();
+        }
+        Ok(())
     }
 }

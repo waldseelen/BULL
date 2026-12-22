@@ -20,6 +20,7 @@ use windows_sys::Win32::{
     },
 };
 mod apps;
+mod glass;
 mod graphics;
 mod native;
 mod settings;

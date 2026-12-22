@@ -186,6 +186,24 @@ impl Canvas {
             Ok(())
         }
     }
+    pub fn surface(&self, area: [f32; 4], radius: f32, palette: &glass::Palette, alpha: f32) {
+        self.fill(area, radius, palette.bg, alpha);
+        let [x, y, w, h] = area;
+        let line = 1. / self.scale;
+        unsafe {
+            self.brush.SetColor(&color(palette.edge, palette.stroke));
+            self.rt.DrawRoundedRectangle(
+                &D2D1_ROUNDED_RECT {
+                    rect: rect([x + line / 2., y + line / 2., w - line, h - line]),
+                    radiusX: radius,
+                    radiusY: radius,
+                },
+                &self.brush,
+                line,
+                None,
+            );
+        }
+    }
     pub fn fill(&self, area: [f32; 4], radius: f32, rgb: u32, alpha: f32) {
         unsafe {
             self.brush.SetColor(&color(rgb, alpha));
@@ -200,10 +218,16 @@ impl Canvas {
         }
     }
     pub fn text(&mut self, s: &str, area: [f32; 4], size: u32, rgb: u32) {
+        let icon = s.starts_with(|c: char| ('\u{e000}'..='\u{f8ff}').contains(&c));
+        let key = if icon { size + 1000 } else { size };
         unsafe {
-            if let std::collections::hash_map::Entry::Vacant(slot) = self.formats.entry(size) {
+            if let std::collections::hash_map::Entry::Vacant(slot) = self.formats.entry(key) {
                 let Ok(f) = self.write.CreateTextFormat(
-                    w!("Segoe UI Variable"),
+                    if icon {
+                        w!("Segoe MDL2 Assets")
+                    } else {
+                        w!("Segoe UI Variable")
+                    },
                     None,
                     DWRITE_FONT_WEIGHT_NORMAL,
                     DWRITE_FONT_STYLE_NORMAL,
@@ -215,12 +239,15 @@ impl Canvas {
                 };
                 let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
                 let _ = f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                if icon {
+                    let _ = f.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+                }
                 slot.insert(f);
             }
             self.brush.SetColor(&color(rgb, 1.));
             self.rt.DrawText(
                 &s.encode_utf16().collect::<Vec<_>>(),
-                &self.formats[&size],
+                &self.formats[&key],
                 &rect(area),
                 &self.brush,
                 D2D1_DRAW_TEXT_OPTIONS_CLIP,

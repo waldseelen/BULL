@@ -48,6 +48,7 @@ pub struct App {
     pub conflict: bool,
     pub cap: bool,
     pub light: bool,
+    pub glass: glass::Backdrop,
     pub alt: bool,
     pub scale: f32,
     pub placement: Placement,
@@ -109,6 +110,7 @@ impl App {
             conflict: false,
             cap: false,
             light: false,
+            glass: glass::Backdrop::default(),
             alt: false,
             scale: 1.,
             placement: Placement::default(),
@@ -228,6 +230,7 @@ impl App {
         unsafe {
             KillTimer(self.w, 2);
             KillTimer(self.w, 3);
+            self.glass.hide();
             ShowWindow(self.w, SW_HIDE);
             if back && IsWindow(self.prior) != 0 {
                 SetForegroundWindow(self.prior);

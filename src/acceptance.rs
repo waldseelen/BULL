@@ -1,4 +1,7 @@
 use super::*;
+#[path = "acceptance_dock.rs"]
+mod dock;
+use dock::verify_engine_order;
 use native::*;
 use state::{App, Focus};
 #[test]
@@ -40,6 +43,7 @@ fn native_profile() {
         assert!(a.visible);
         let p = store::file("frame.png");
         a.canvas.capture(&p);
+        dock::capture_themes(&mut a);
         assert!(a.key(40, 0));
         assert!(a.focus == Focus::Row(0));
         a.key(9, 0);
@@ -60,6 +64,7 @@ fn native_profile() {
             settings.refresh(&a.c);
             assert!(settings.field.is_some(), "category {i}");
         }
+        verify_engine_order(&mut settings, &a.c);
         verify_settings_appearance(&mut a, &mut settings);
         settings.new_entry(64, "https://github.com");
         set(settings.edits[0], "gh");

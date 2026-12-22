@@ -1,6 +1,8 @@
 use super::theme::*;
 use super::*;
-use windows_sys::Win32::UI::Controls::{DRAWITEMSTRUCT, MEASUREITEMSTRUCT, ODS_SELECTED};
+use windows_sys::Win32::UI::Controls::{
+    DRAWITEMSTRUCT, MEASUREITEMSTRUCT, ODS_FOCUS, ODS_SELECTED,
+};
 
 pub const NAV_ID: u32 = 12;
 pub const ROWS_ID: u32 = 14;
@@ -41,6 +43,7 @@ pub unsafe fn draw_item(
         let hdc = dis.hDC;
         let rc = dis.rcItem;
         let sel = (dis.itemState & ODS_SELECTED) != 0;
+        let focus = (dis.itemState & ODS_FOCUS != 0).then_some(p.accent);
         let u = |v: i32| (v as f32 * k) as i32;
 
         match dis.CtlID {
@@ -56,7 +59,7 @@ pub unsafe fn draw_item(
                     bottom: rc.bottom - u(2),
                 };
                 if sel {
-                    round_fill(hdc, inner, u(8), p.nav_sel, None);
+                    round_fill(hdc, inner, u(8), p.nav_sel, focus);
                 }
                 let icon_sz = u(22);
                 let iy = rc.top + (rc.bottom - rc.top - icon_sz) / 2;
@@ -97,7 +100,7 @@ pub unsafe fn draw_item(
                         inner,
                         u(9),
                         p.row_sel,
-                        Some(if p.light { p.border } else { p.divider }),
+                        focus.or(Some(if p.light { p.border } else { p.divider })),
                     );
                     round_fill(
                         hdc,
@@ -190,7 +193,7 @@ pub unsafe fn draw_item(
                 }
                 1
             }
-            id if (60..73).contains(&id) => {
+            id if (60..75).contains(&id) => {
                 let idx = (id - 60) as usize;
                 let parent_bg = if matches!(idx, 7 | 8) {
                     p.sidebar
@@ -209,6 +212,7 @@ pub unsafe fn draw_item(
                         p.fg,
                     ),
                 };
+                let border = focus.or(border);
                 round_fill(hdc, rc, u(9), fill, border);
                 let label = btn_labels.get(idx).copied().unwrap_or("");
                 text_rect(
