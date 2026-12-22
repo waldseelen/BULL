@@ -1,0 +1,317 @@
+use super::*;
+use std::collections::HashMap;
+use windows::{
+    Win32::{
+        Foundation::RECT as Rect,
+        Graphics::{
+            Direct2D::{Common::*, *},
+            DirectWrite::*,
+            Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
+            Gdi::HDC as DC,
+        },
+    },
+    core::{Result, w},
+};
+
+pub fn svg(id: &str, path: &str, light: bool) -> Option<Vec<u8>> {
+    use resvg::{
+        tiny_skia::*,
+        usvg::{self, TreeParsing},
+    };
+    let custom = if !path.is_empty() && local_root(path) {
+        std::fs::read(expand(path))
+            .ok()
+            .filter(|x| x.len() < 2097152)
+    } else {
+        None
+    };
+    let data = if let Some(bytes) = &custom {
+        bytes.as_slice()
+    } else {
+        match id {
+            "chatgpt" => include_bytes!("../assets/engines/chatgpt.svg").as_slice(),
+            "claude" => include_bytes!("../assets/engines/claude.svg").as_slice(),
+            "gemini" => include_bytes!("../assets/engines/gemini.svg").as_slice(),
+            "github" => include_bytes!("../assets/engines/github.svg").as_slice(),
+            "google" => include_bytes!("../assets/engines/google.svg").as_slice(),
+            "perplexity" => include_bytes!("../assets/engines/perplexity.svg").as_slice(),
+            "youtube" => include_bytes!("../assets/engines/youtube.svg").as_slice(),
+            "youtubemusic" => include_bytes!("../assets/engines/youtubemusic.svg").as_slice(),
+            "bull" => include_bytes!("../assets/logo/bull.svg").as_slice(),
+            _ => return None,
+        }
+    };
+    let raw = usvg::Tree::from_data(data, &usvg::Options::default()).ok()?;
+    let tree = resvg::Tree::from_usvg(&raw);
+    let mut p = Pixmap::new(64, 64)?;
+    tree.render(
+        Transform::from_scale(64. / tree.size.width(), 64. / tree.size.height()),
+        &mut p.as_mut(),
+    );
+    let mut buf = p.take();
+    for x in buf.as_chunks_mut::<4>().0 {
+        x.swap(0, 2);
+        if light && matches!(id, "bull" | "github") {
+            x[0] = 0;
+            x[1] = 0;
+            x[2] = 0
+        }
+    }
+    Some(buf)
+}
+fn color(rgb: u32, a: f32) -> D2D1_COLOR_F {
+    D2D1_COLOR_F {
+        r: ((rgb >> 16) & 255) as f32 / 255.,
+        g: ((rgb >> 8) & 255) as f32 / 255.,
+        b: (rgb & 255) as f32 / 255.,
+        a,
+    }
+}
+fn rect([x, y, w, h]: [f32; 4]) -> D2D_RECT_F {
+    D2D_RECT_F {
+        left: x,
+        top: y,
+        right: x + w,
+        bottom: y + h,
+    }
+}
+pub struct Canvas {
+    rt: ID2D1DCRenderTarget,
+    write: IDWriteFactory,
+    formats: HashMap<u32, IDWriteTextFormat>,
+    brush: ID2D1SolidColorBrush,
+    pub images: HashMap<String, Vec<u8>>,
+    scale: f32,
+    dc: HDC,
+    bitmap: HBITMAP,
+    old: HGDIOBJ,
+    size: SIZE,
+}
+impl Canvas {
+    pub fn new() -> Result<Self> {
+        unsafe {
+            let f: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+            let rt = f.CreateDCRenderTarget(&D2D1_RENDER_TARGET_PROPERTIES {
+                r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                },
+                ..Default::default()
+            })?;
+            let write: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            let brush = rt.CreateSolidColorBrush(&color(0, 1.), None)?;
+            rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            Ok(Self {
+                rt,
+                write,
+                formats: HashMap::new(),
+                brush,
+                images: HashMap::new(),
+                scale: 1.,
+                dc: CreateCompatibleDC(null_mut()),
+                bitmap: null_mut(),
+                old: null_mut(),
+                size: SIZE::default(),
+            })
+        }
+    }
+    pub fn begin(&mut self, width: f32, height: f32, scale: f32) -> Result<()> {
+        unsafe {
+            self.scale = scale;
+            let (w, h) = (
+                (width * scale).ceil() as i32,
+                (height * scale).ceil() as i32,
+            );
+            if self.size.cx != w || self.size.cy != h {
+                let mut bits = null_mut();
+                let bm = CreateDIBSection(
+                    self.dc,
+                    &bitmap_info(w, h),
+                    DIB_RGB_COLORS,
+                    &mut bits,
+                    null_mut(),
+                    0,
+                );
+                if bm.is_null() {
+                    return Err(windows::core::Error::from_thread());
+                }
+                let old = SelectObject(self.dc, bm);
+                if self.bitmap.is_null() {
+                    self.old = old
+                } else {
+                    DeleteObject(self.bitmap);
+                }
+                self.bitmap = bm;
+                self.size = SIZE { cx: w, cy: h };
+                self.rt.BindDC(
+                    DC(self.dc),
+                    &Rect {
+                        left: 0,
+                        top: 0,
+                        right: w,
+                        bottom: h,
+                    },
+                )?;
+            }
+            self.rt.SetDpi(96. * scale, 96. * scale);
+            self.rt.BeginDraw();
+            self.rt.Clear(None);
+            Ok(())
+        }
+    }
+    pub fn finish(&self, w: HWND, pos: POINT) -> Result<()> {
+        unsafe {
+            self.rt.EndDraw(None, None)?;
+            let blend = BLENDFUNCTION {
+                BlendOp: AC_SRC_OVER as u8,
+                SourceConstantAlpha: 255,
+                AlphaFormat: AC_SRC_ALPHA as u8,
+                BlendFlags: 0,
+            };
+            if UpdateLayeredWindow(
+                w,
+                null_mut(),
+                &pos,
+                &self.size,
+                self.dc,
+                &POINT::default(),
+                0,
+                &blend,
+                ULW_ALPHA,
+            ) == 0
+            {
+                return Err(windows::core::Error::from_thread());
+            }
+            Ok(())
+        }
+    }
+    pub fn fill(&self, area: [f32; 4], radius: f32, rgb: u32, alpha: f32) {
+        unsafe {
+            self.brush.SetColor(&color(rgb, alpha));
+            self.rt.FillRoundedRectangle(
+                &D2D1_ROUNDED_RECT {
+                    rect: rect(area),
+                    radiusX: radius,
+                    radiusY: radius,
+                },
+                &self.brush,
+            )
+        }
+    }
+    pub fn text(&mut self, s: &str, area: [f32; 4], size: u32, rgb: u32) {
+        unsafe {
+            if let std::collections::hash_map::Entry::Vacant(slot) = self.formats.entry(size) {
+                let Ok(f) = self.write.CreateTextFormat(
+                    w!("Segoe UI Variable"),
+                    None,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    size as f32,
+                    w!("en-US"),
+                ) else {
+                    return;
+                };
+                let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+                let _ = f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                slot.insert(f);
+            }
+            self.brush.SetColor(&color(rgb, 1.));
+            self.rt.DrawText(
+                &s.encode_utf16().collect::<Vec<_>>(),
+                &self.formats[&size],
+                &rect(area),
+                &self.brush,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                DWRITE_MEASURING_MODE_NATURAL,
+            )
+        }
+    }
+    pub fn image(&self, key: &str, x: f32, y: f32, d: f32) -> bool {
+        let Some(buf) = self.images.get(key) else {
+            return false;
+        };
+        let side = ((buf.len() / 4) as f64).sqrt() as u32;
+        let props = D2D1_BITMAP_PROPERTIES {
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            dpiX: 96.,
+            dpiY: 96.,
+        };
+        unsafe {
+            if let Ok(b) = self.rt.CreateBitmap(
+                D2D_SIZE_U {
+                    width: side,
+                    height: side,
+                },
+                Some(buf.as_ptr().cast()),
+                side * 4,
+                &props,
+            ) {
+                self.rt.DrawBitmap(
+                    &b,
+                    Some(&rect([x, y, d, d])),
+                    1.,
+                    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                    None,
+                );
+                return true;
+            }
+        }
+        false
+    }
+}
+impl Drop for Canvas {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.dc, self.old);
+            DeleteObject(self.bitmap);
+            DeleteDC(self.dc);
+        }
+    }
+}
+
+impl Canvas {
+    pub fn measure(&self, s: &str, size: u32) -> f32 {
+        unsafe {
+            let Some(f) = self.formats.get(&size) else {
+                return 0.;
+            };
+            let Ok(layout) =
+                self.write
+                    .CreateTextLayout(&s.encode_utf16().collect::<Vec<_>>(), f, 20000., 100.)
+            else {
+                return 0.;
+            };
+            let mut m = DWRITE_TEXT_METRICS::default();
+            let _ = layout.GetMetrics(&mut m);
+            m.widthIncludingTrailingWhitespace
+        }
+    }
+}
+
+#[cfg(test)]
+impl Canvas {
+    pub fn capture(&self, path: &std::path::Path) {
+        let mut bm = BITMAP::default();
+        unsafe {
+            GetObjectW(
+                self.bitmap,
+                size_of::<BITMAP>() as i32,
+                (&mut bm as *mut BITMAP).cast(),
+            );
+            let w = self.size.cx as u32;
+            let h = self.size.cy as u32;
+            let mut map = resvg::tiny_skia::Pixmap::new(w, h).unwrap();
+            let buf = map.data_mut();
+            std::ptr::copy_nonoverlapping(bm.bmBits.cast(), buf.as_mut_ptr(), buf.len());
+            for p in buf.as_chunks_mut::<4>().0 {
+                p.swap(0, 2)
+            }
+            map.save_png(path).unwrap()
+        }
+    }
+}
